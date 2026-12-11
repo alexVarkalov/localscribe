@@ -272,42 +272,76 @@ def _limit(group: list[Piece], max_chars: int) -> list[list[Piece]]:
 FIRST_WORD = re.compile(r"(\W*)(\w+)(.*)", re.S)
 
 
-def _continue_sentence(text: str) -> str:
+NAME_INSIDE = re.compile(r"[\w,;:\-\u2014] +([A-Z\u0410-\u042f\u0401]\w*)")  # a capitalized word after a word
+
+
+def known_names(segments: list[dict], hotwords: str = "") -> set[str]:
+    """Words that stay capitalized: those Whisper capitalized in the middle of a phrase somewhere in the
+    recording (Warsaw, Kafka), and the capitalized terms of the glossary."""
+    names = {m.group(1) for seg in segments for m in NAME_INSIDE.finditer(seg["text"])}
+    names |= {w for w in re.findall(r"\w+", hotwords) if w[0].isupper()}
+    return names
+
+
+def _continue_sentence(text: str, names: set[str] = frozenset()) -> str:
     """Lower-case the first letter of a piece that continues the previous one's sentence (Whisper capitalizes
-    each segment). Kept: all-caps words (REST, API), words with capitals inside (PostgreSQL), English "I"."""
+    each segment). Kept: all-caps words (REST, API), words with capitals inside (PostgreSQL), English "I",
+    and known names (see known_names)."""
     m = FIRST_WORD.match(text)
     if not m:
         return text
     lead, word, rest = m.groups()
-    if not word[0].isupper() or word == "I" or any(c.isupper() for c in word[1:]):
-        return text  # already lower-case, English "I", or an acronym / a name like PostgreSQL
+    if not word[0].isupper() or word == "I" or any(c.isupper() for c in word[1:]) or word in names:
+        return text  # already lower-case, English "I", an acronym, a name like PostgreSQL, or a known name
     return lead + word[0].lower() + word[1:] + rest
 
 
-def _join(pieces: list[Piece]) -> str:
+def _join(pieces: list[Piece], names: set[str] = frozenset()) -> str:
     text = pieces[0].text
     for prev, piece in zip(pieces, pieces[1:], strict=False):
-        text += " " + (piece.text if _ends_sentence(prev.text) else _continue_sentence(piece.text))
+        text += " " + (piece.text if _ends_sentence(prev.text) else _continue_sentence(piece.text, names))
     return text
 
 
-def paragraphs(segments: list[dict], gap: float, max_chars: int) -> list[str]:
+def breaks_paragraph(prev: Piece, piece: Piece, gap: float, mid_gap: float) -> bool:
+    """Whether the pause between two pieces starts a new paragraph.
+
+    After a sentence end a pause of `gap` is enough. When the previous piece did not end a sentence, the speaker
+    is in the middle of a phrase, and a pause there is most often thinking ("and then we ... moved on"): it takes
+    the longer `mid_gap` (the other person's whole answer, inaudible in the recording, is far longer than that).
+    """
+    pause = piece.start - prev.end
+    return pause >= (gap if _ends_sentence(prev.text) else max(gap, mid_gap))
+
+
+def paragraphs(
+    segments: list[dict], gap: float, max_chars: int, mid_gap: float | None = None, hotwords: str = ""
+) -> list[str]:
     """Join Whisper segments into paragraphs.
 
-    A pause of at least `gap` seconds starts a new paragraph: between segments, and inside a segment when it has
-    word timestamps. A paragraph that would grow past `max_chars` is cut earlier (see _cut).
+    A pause of at least `gap` seconds after a sentence end, or of `mid_gap` seconds in the middle of a phrase,
+    starts a new paragraph: between segments, and inside a segment when it has word timestamps. Without `mid_gap`
+    every pause of `gap` breaks. A paragraph that would grow past `max_chars` is cut earlier (see _cut).
     """
+    mid_gap = gap if mid_gap is None else mid_gap
     groups: list[list[Piece]] = []
     for piece in _pieces(segments, gap):
-        if groups and piece.start - groups[-1][-1].end < gap:
+        if groups and not breaks_paragraph(groups[-1][-1], piece, gap, mid_gap):
             groups[-1].append(piece)
         else:
             groups.append([piece])
-    return [_join(part) for group in groups for part in _limit(group, max_chars)]
+    names = known_names(segments, hotwords)
+    return [_join(part, names) for group in groups for part in _limit(group, max_chars)]
 
 
 def to_txt(result: dict) -> str:
-    paras = paragraphs(result["segments"], settings.paragraph_gap_seconds, settings.max_paragraph_chars)
+    paras = paragraphs(
+        result["segments"],
+        settings.paragraph_gap_seconds,
+        settings.max_paragraph_chars,
+        settings.mid_sentence_gap_seconds,
+        settings.hotwords,
+    )
     return "\n\n".join(paras) + "\n"
 
 

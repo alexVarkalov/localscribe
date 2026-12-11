@@ -150,7 +150,8 @@ What this does **not** cover — this is how any server-side processing works:
 | | `drop_*` | thresholds for dropping segments |
 | | `hallucination_contains`, `hallucination_exact` | hallucination stop-list |
 | | `hotwords`, `initial_prompt` | glossary of terms for recognition, empty by default (see [Glossary](#glossary-of-terms)) |
-| `[output]` | `paragraph_gap_seconds` | in .txt, a pause at least this long (default 1.5 s) starts a new paragraph |
+| `[output]` | `paragraph_gap_seconds` | in .txt, a pause at least this long after a sentence end (default 1.5 s) starts a new paragraph |
+| | `mid_sentence_gap_seconds` | the same in the middle of a phrase (default 6 s): shorter pauses there are thinking |
 | | `max_paragraph_chars` | paragraphs are kept within this length (default 1000), cut at a sentence end or the biggest pause |
 | | `split_on_word_gaps` | record word timestamps and break paragraphs at pauses between words too (default `true`) |
 | `[logging]` | `file`, `level` | log file and level (`INFO`/`DEBUG`) |
@@ -183,8 +184,10 @@ Add new hallucinations to the stop-list. If real speech disappears, check the lo
 Whisper cuts speech into segments of anything from two words to half a minute. The .txt (and the "Copy" button)
 joins them into paragraphs:
 
-- **Pauses.** A pause of at least `paragraph_gap_seconds` starts a new paragraph after an empty line; shorter pauses
-  join segments with a space. Segment timestamps alone miss many pauses: VAD cuts the silence out before
+- **Pauses.** After a sentence end, a pause of at least `paragraph_gap_seconds` starts a new paragraph after an empty
+  line. In the middle of a phrase (the text before the pause does not end with `.` `?` `!` `…`) a pause is most often
+  the speaker thinking, so there it takes `mid_sentence_gap_seconds` (6 s); the other person's answer, inaudible in
+  the recording, is usually far longer. Shorter pauses join segments with a space. Segment timestamps alone miss many pauses: VAD cuts the silence out before
   recognition, and a segment can then span it (say, minutes of the other person talking, inaudible in the
   recording), or its end is put onto the next speech. So with `split_on_word_gaps = true` recognition also records
   the time of each word, and pauses between words count too, even inside one segment. When a word right at such
@@ -194,8 +197,9 @@ joins them into paragraphs:
   longer than the limit can exceed it.
 - **Capital letters.** Whisper starts every segment with a capital. When the previous segment did not end a
   sentence, the next one continues it in lower case ("…more and more so maybe…"). Kept as they are: all-caps words
-  (REST, API), words with capitals inside (PostgreSQL, RabbitMQ) and English "I". A name at the very start of a
-  segment that continues a sentence is lowered too: Whisper gives no way to tell it from an ordinary word.
+  (REST, API), words with capitals inside (PostgreSQL, RabbitMQ), English "I", words Whisper capitalized in the
+  middle of a phrase anywhere else in the recording (names: Warsaw, Kafka) and capitalized terms from `hotwords`.
+  A name that only ever appears at the start of a segment is lowered: nothing tells it from an ordinary word.
 
 The .txt is built when it is downloaded, so these settings also apply to texts transcribed earlier (after a restart
 of the server); pauses between words exist only in texts transcribed with `split_on_word_gaps = true`.
@@ -212,8 +216,10 @@ model, about 3 GB of video memory):
 .venv\Scripts\python.exe scripts\gaps.py interview.m4a ru --min-gap 1.5
 ```
 
-It lists the pauses between neighbouring segments and the 20 longest segments with the longest pause between
-words inside each. `--no-words` shows the timestamps without word timestamps; `--no-text` hides the words of
+It lists the pauses between neighbouring segments, the 20 longest segments with the longest pause between
+words inside each, and every pause the paragraphs are built from: whether it comes after a sentence end or in the
+middle of a phrase, and whether it breaks the paragraph. At the end it counts the pauses in the middle of a phrase
+by length, which helps to pick `mid_sentence_gap_seconds`. `--no-words` shows the timestamps without word timestamps; `--no-text` hides the words of
 the text.
 
 ### Glossary of terms

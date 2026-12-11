@@ -44,6 +44,7 @@ class Config:
     initial_prompt: str = ""
     hotwords: str = ""
     paragraph_gap_seconds: float = 1.5
+    mid_sentence_gap_seconds: float = 6.0
     max_paragraph_chars: int = 1000
     split_on_word_gaps: bool = True
     log_file: Path = ROOT / "logs" / "localscribe.log"
@@ -85,6 +86,7 @@ def load() -> Config:
         initial_prompt=str(t.get("initial_prompt", "")).strip(),
         hotwords=str(t.get("hotwords", "")).strip(),
         paragraph_gap_seconds=float(out.get("paragraph_gap_seconds", 1.5)),
+        mid_sentence_gap_seconds=float(out.get("mid_sentence_gap_seconds", 6.0)),
         max_paragraph_chars=int(out.get("max_paragraph_chars", 1000)),
         split_on_word_gaps=bool(out.get("split_on_word_gaps", True)),
         log_file=_path(lg.get("file", "logs/localscribe.log")),

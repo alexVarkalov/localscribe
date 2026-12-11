@@ -237,6 +237,61 @@ def test_words_on_the_wrong_side_of_a_pause_are_moved_back():
     ]
 
 
+def test_thinking_pause_in_the_middle_of_a_phrase_does_not_break():
+    seg = ws(0, "and then we moved to the next topic.", pauses={4: 3.0})  # "moved ... to": 3.1 s
+    assert transcribe.paragraphs([seg], gap=1.5, max_chars=1000, mid_gap=6) == ["and then we moved to the next topic."]
+    long = ws(0, "and then we moved to the next topic.", pauses={4: 8.0})  # the other person spoke meanwhile
+    assert transcribe.paragraphs([long], gap=1.5, max_chars=1000, mid_gap=6) == [
+        "and then we moved",
+        "to the next topic.",
+    ]
+
+
+def test_after_a_sentence_end_the_short_gap_is_enough():
+    seg = ws(0, "We are done. Next question.", pauses={3: 2.0})
+    assert transcribe.paragraphs([seg], gap=1.5, max_chars=1000, mid_gap=6) == ["We are done.", "Next question."]
+
+
+def test_unpunctuated_segments_join_across_a_thinking_pause_in_lower_case():
+    segments = [s(0, 2, "давай немножко"), s(5, 7, "Усложним себе задачу"), s(30, 32, "Хорошо, понял.")]
+    assert transcribe.paragraphs(segments, gap=1.5, max_chars=1000, mid_gap=6) == [
+        "давай немножко усложним себе задачу",
+        "Хорошо, понял.",
+    ]
+
+
+def test_mid_gap_defaults_to_the_plain_gap():
+    segments = [s(0, 2, "давай немножко"), s(5, 7, "усложним")]
+    assert transcribe.paragraphs(segments, gap=1.5, max_chars=1000) == ["давай немножко", "усложним"]
+
+
+def test_txt_uses_the_mid_sentence_setting(monkeypatch):
+    monkeypatch.setattr(transcribe.settings, "paragraph_gap_seconds", 1.5)
+    monkeypatch.setattr(transcribe.settings, "mid_sentence_gap_seconds", 6.0)
+    monkeypatch.setattr(transcribe.settings, "hotwords", "")
+    result = {"segments": [s(0, 1, "we use"), s(4, 5, "Queues here."), s(7, 8, "Next.")]}
+    assert transcribe.to_txt(result) == "we use queues here.\n\nNext.\n"
+
+
+def test_names_keep_their_capital_letter():
+    # "Kafka" and "Варшаве" are capitalized in the middle of a phrase elsewhere in the recording: names
+    segments = [
+        s(0, 1, "мы взяли"),
+        s(1, 2, "Kafka и потом"),
+        s(2, 3, "Варшаве офис."),
+        s(9, 10, "Сначала была Kafka, а офис в Варшаве."),
+    ]
+    assert (
+        transcribe.paragraphs(segments, gap=1.5, max_chars=1000, mid_gap=6)[0] == "мы взяли Kafka и потом Варшаве офис."
+    )
+    # a term from the glossary keeps its capital even if it is never written mid-phrase
+    two = [s(0, 1, "мы используем"), s(1, 2, "Redis для кэша.")]
+    assert transcribe.paragraphs(two, gap=1.5, max_chars=1000) == ["мы используем redis для кэша."]
+    assert transcribe.paragraphs(two, gap=1.5, max_chars=1000, hotwords="Redis, Kafka") == [
+        "мы используем Redis для кэша."
+    ]
+
+
 def test_old_results_without_words_still_work():
     assert transcribe.paragraphs([s(0, 1, "One."), s(5, 6, "Two.")], gap=1.5, max_chars=1000) == ["One.", "Two."]
 
@@ -335,7 +390,8 @@ def test_config_reads_the_new_settings(tmp_path, monkeypatch):
     cfg_file = tmp_path / "config.toml"
     cfg_file.write_text(
         '[transcription]\nhotwords = " Kafka "\n'
-        "[output]\nparagraph_gap_seconds = 2\nmax_paragraph_chars = 500\nsplit_on_word_gaps = false\n",
+        "[output]\nparagraph_gap_seconds = 2\nmax_paragraph_chars = 500\nsplit_on_word_gaps = false\n"
+        "mid_sentence_gap_seconds = 10\n",
         encoding="utf-8",
     )
     monkeypatch.setattr(config, "CONFIG_PATH", cfg_file)
@@ -347,6 +403,8 @@ def test_config_reads_the_new_settings(tmp_path, monkeypatch):
         500,
     )
     assert cfg.split_on_word_gaps is False
+    assert cfg.mid_sentence_gap_seconds == 10.0
+    assert config.Config().mid_sentence_gap_seconds == 6.0
     defaults = config.Config()
     assert (defaults.paragraph_gap_seconds, defaults.max_paragraph_chars, defaults.split_on_word_gaps) == (
         1.5,
