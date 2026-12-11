@@ -213,6 +213,32 @@ On public networks (cafés, hotels) the port stays closed. Check the network pro
 
 ### Start automatically with Windows
 
+There are two ways. Pick one, not both.
+
+| | Startup folder | Task Scheduler |
+|---|---|---|
+| starts | after **you sign in** to Windows | when Windows boots, nobody needs to sign in |
+| after a reboot (Windows update, power cut) | down until someone signs in | up by itself |
+| window | minimized console window on the taskbar | none, runs in the background |
+| if the server crashes | stays down | restarted up to 3 times |
+| administrator rights to set up | not needed | needed once |
+
+#### Option 1: Startup folder
+
+Good enough when the computer is normally on and signed in. In PowerShell (no administrator needed):
+
+```powershell
+$dir = "C:\path\to\localscribe"   # the project folder
+$s = (New-Object -ComObject WScript.Shell).CreateShortcut("$([Environment]::GetFolderPath('Startup'))\LocalScribe.lnk")
+$s.TargetPath = "$dir\start.bat"; $s.WorkingDirectory = $dir; $s.WindowStyle = 7   # 7 = minimized
+$s.IconLocation = "C:\Windows\System32\imageres.dll,103"; $s.Save()
+```
+
+The shortcut lands in `shell:startup` (Win+R → `shell:startup` opens the folder). To stop autostart, delete it there.
+To stop the server, close its window. If the window stays open with an error, the reason is in `logs\localscribe.log`.
+
+#### Option 2: Task Scheduler
+
 This uses **Task Scheduler** rather than NSSM because:
 - it is built into Windows, nothing to download;
 - `nssm.exe` is unsigned, so Smart App Control will most likely block it; NSSM has also not been updated since 2017;
@@ -251,7 +277,8 @@ Unregister-ScheduledTask -TaskName "LocalScribe" -Confirm:$false
 After a reboot, open `http://localhost:8770/api/health` (after signing in on the page):
 it should show `"device":"cuda"`. If the task starts but the server does not answer, check `logs\localscribe.log`.
 
-Close any `start.bat` you started by hand before running the task: two instances cannot listen on the same port.
+Only one copy can run at a time. A second start (say, from a desktop shortcut while the autostarted one runs) stops at once
+with `port 8770 is already in use: LocalScribe is probably running already`; the running one keeps working.
 
 ### Keep the computer awake
 

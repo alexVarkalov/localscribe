@@ -8,6 +8,7 @@ python -m app users            list users
 import logging
 import logging.handlers
 import os
+import socket
 import sys
 
 from .config import CONFIG_PATH, listen_host, settings
@@ -77,6 +78,15 @@ def _deluser(argv: list[str]) -> None:
     print(f"user removed: {argv[0]}  (their encrypted texts can no longer be opened; files go at expiry)")
 
 
+def port_taken(host: str, port: int) -> bool:
+    with socket.socket(socket.AF_INET6 if ":" in host else socket.AF_INET) as s:
+        try:
+            s.bind((host, port))
+        except OSError:
+            return True
+    return False
+
+
 def main() -> None:
     argv = sys.argv[1:]
     for stream in (sys.stdout, sys.stderr):
@@ -103,11 +113,20 @@ def main() -> None:
                 "[auth] enabled = true, but there are no users yet. Add one with:  adduser.bat NAME"
             )
             sys.exit(2)
+    host = listen_host(settings)
+    if port_taken(host, settings.port):
+        # most likely LocalScribe is already running (autostart plus a manual start): say so before loading the model
+        logging.getLogger("localscribe").error(
+            "port %s is already in use: LocalScribe is probably running already (http://localhost:%s)",
+            settings.port,
+            settings.port,
+        )
+        sys.exit(3)
+
     import uvicorn
 
     from .main import app
 
-    host = listen_host(settings)
     if host != settings.host:
         logging.getLogger("localscribe").warning(
             "sign-in is off: listening on %s only, not on the network (see lan_without_sign_in in config.toml)", host

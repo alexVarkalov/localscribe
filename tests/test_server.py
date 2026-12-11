@@ -220,3 +220,19 @@ def test_refuses_to_start_with_sign_in_and_no_users(monkeypatch):
     with pytest.raises(SystemExit) as e:
         entry.main()
     assert e.value.code == 2
+
+
+def test_refuses_to_start_twice(monkeypatch):
+    import socket
+
+    auth.create_user("anna", "anna-pass-1")
+    with socket.socket() as taken:
+        taken.bind(("127.0.0.1", 0))
+        taken.listen()
+        monkeypatch.setattr(settings, "host", "127.0.0.1")
+        monkeypatch.setattr(settings, "port", taken.getsockname()[1])
+        monkeypatch.setattr(sys, "argv", ["app"])
+        with pytest.raises(SystemExit) as e:
+            entry.main()
+    assert e.value.code == 3
+    assert "already in use" in settings.log_file.read_text(encoding="utf-8")
