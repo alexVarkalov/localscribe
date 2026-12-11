@@ -1,0 +1,48 @@
+name: ci
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+# a new push to the same branch cancels the run it replaces
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+      - name: uv.lock matches pyproject.toml
+        run: uv lock --check
+      - run: uv run --locked ruff check .
+      - run: uv run --locked ruff format --check .
+      - name: JS syntax of the web pages
+        run: |
+          node --check app/static/i18n.js
+          for page in app/static/*.html; do
+            python3 -c "import re, sys; html = open(sys.argv[1], encoding='utf-8').read(); print('\n'.join(re.findall(r'<script>(.*?)</script>', html, re.S)))" "$page" > page.js
+            node --check page.js
+          done
+
+  # Tests replace Whisper with a stub, so no GPU, model or CUDA libraries are needed here.
+  test:
+    name: test (${{ matrix.os }}, py${{ matrix.python }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, python: "3.11" }
+          - { os: ubuntu-latest, python: "3.12" }
+          - { os: ubuntu-latest, python: "3.13" }
+          - { os: windows-latest, python: "3.12" }  # the service runs on Windows
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+        with:
+          python-version: ${{ matrix.python }}
+      - run: uv sync --locked
+      - run: uv run --locked python -m pytest -q

@@ -1,0 +1,24 @@
+version: 2
+updates:
+  - package-ecosystem: uv
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      python-deps:
+        patterns: ["*"]
+    ignore:
+      # 12.9.3+ ships no Windows wheel; the [cuda] extra must keep installing on the Windows server
+      - dependency-name: "nvidia-cublas-cu12"
+        versions: [">=12.9.3"]
+      # PyAV 16+ dropped an argument faster-whisper 1.2.1 still passes (metadata_errors)
+      - dependency-name: "av"
+        versions: [">=16"]
+      # faster-whisper and CTranslate2 are pinned on purpose: a new version needs a real GPU run
+      # (scripts/gpu_check.py) before it is merged, which CI cannot do
+      - dependency-name: "faster-whisper"
+      - dependency-name: "ctranslate2"
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly

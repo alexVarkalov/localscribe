@@ -1,0 +1,285 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LocalScribe</title>
+<style>
+  :root { --bg:#f4f5f7; --card:#fff; --text:#1d2330; --muted:#6b7280; --line:#e3e6ec; --accent:#2f6fed;
+          --ok:#1e8e3e; --err:#c62828; --warn:#b26a00; }
+  * { box-sizing: border-box; }
+  body { font-family: system-ui, "Segoe UI", sans-serif; background: var(--bg); color: var(--text); margin: 0; }
+  header { display:flex; align-items:center; justify-content:space-between; padding: 14px 24px;
+           background: var(--card); border-bottom: 1px solid var(--line); }
+  header h1 { font-size: 18px; margin: 0; }
+  header form { display:flex; align-items:center; gap: 10px; color: var(--muted); font-size: 14px; }
+  header form button { background:none; border:none; color: var(--accent); cursor:pointer; font: inherit; padding: 0; }
+  main { max-width: 920px; margin: 24px auto; padding: 0 16px; display: grid; gap: 20px; }
+  .card { background: var(--card); border-radius: 12px; padding: 20px; box-shadow: 0 1px 4px rgba(0,0,0,.06); }
+  #drop { border: 2px dashed #b8c0cf; border-radius: 10px; padding: 28px; text-align: center; cursor: pointer;
+          color: var(--muted); transition: .15s; }
+  #drop.over { border-color: var(--accent); background: #eef3ff; color: var(--accent); }
+  #drop strong { color: var(--text); }
+  .row { display:flex; gap: 12px; align-items:center; flex-wrap: wrap; margin-top: 14px; }
+  select, button { font: inherit; padding: 8px 12px; border-radius: 8px; border: 1px solid #c9ced8; background:#fff; }
+  button.primary { background: var(--accent); color:#fff; border: none; cursor:pointer; }
+  button.primary:disabled { opacity: .5; cursor: default; }
+  .hint { font-size: 13px; color: var(--muted); }
+  .uploads { display:grid; gap:6px; margin-top: 12px; }
+  .up { font-size: 14px; display:grid; grid-template-columns: 1fr 160px; gap: 10px; align-items:center; }
+  .up.error { color: var(--err); }
+  progress { width: 100%; height: 8px; }
+  .jobs-head { display:flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
+  .jobs-head h2 { font-size: 16px; margin: 0; }
+  .job { border-top: 1px solid var(--line); padding: 12px 0; }
+  .job-top { display:flex; gap: 12px; align-items:center; justify-content: space-between; }
+  .job-name { font-weight: 600; word-break: break-all; }
+  .job-meta { font-size: 13px; color: var(--muted); margin-top: 2px; }
+  .status { font-size: 13px; white-space: nowrap; padding: 3px 10px; border-radius: 99px; background:#eef0f4; }
+  .status.done { background:#e6f4ea; color: var(--ok); }
+  .status.error { background:#fdecea; color: var(--err); }
+  .status.processing { background:#eef3ff; color: var(--accent); }
+  .status.queued { background:#fff4e0; color: var(--warn); }
+  .actions { display:flex; gap: 6px; margin-top: 8px; flex-wrap: wrap; }
+  .actions button, .actions a { font-size: 13px; padding: 5px 10px; border-radius: 6px; border:1px solid #c9ced8;
+                                background:#fff; color: var(--text); text-decoration:none; cursor:pointer; }
+  .actions .danger { color: var(--err); }
+  .text { white-space: pre-wrap; background: #fafbfc; border: 1px solid var(--line); border-radius: 8px;
+          padding: 12px; margin-top: 10px; max-height: 420px; overflow:auto; font-size: 15px; line-height: 1.5; }
+  .ts { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; margin-right: 6px; }
+  .empty { color: var(--muted); font-size: 14px; padding: 12px 0; }
+  .bar { height: 6px; background:#e3e6ec; border-radius: 3px; overflow: hidden; margin-top: 8px; }
+  .bar > div { height: 100%; background: var(--accent); transition: width .5s; }
+  .header-right { display:flex; align-items:center; gap: 18px; }
+  .langs a { color: var(--muted); text-decoration: none; margin-left: 8px; font-size: 14px; }
+  .langs a.active { color: var(--text); font-weight: 600; }
+</style>
+</head>
+<body data-title-key="page.title">
+<header>
+  <h1 data-i18n="header.title"></h1>
+  <div class="header-right">
+    <form method="post" action="/logout" id="logout"><span id="userName"></span><button type="submit" data-i18n="header.logout"></button></form>
+    <span class="langs"><a href="#" data-ui-lang="en">EN</a><a href="#" data-ui-lang="ru">RU</a></span>
+  </div>
+</header>
+<main>
+  <section class="card">
+    <div id="drop">
+      <strong data-i18n="upload.drop"></strong> <span data-i18n="upload.or"></span><br>
+      <span class="hint" id="limits"></span>
+    </div>
+    <input type="file" id="file" multiple hidden>
+    <div class="row">
+      <label><span data-i18n="upload.language"></span>
+        <select id="lang">
+          <option value="ru" data-i18n="lang.ru"></option>
+          <option value="en" data-i18n="lang.en"></option>
+          <option value="pl" data-i18n="lang.pl"></option>
+          <option value="auto" data-i18n="lang.auto"></option>
+        </select>
+      </label>
+      <span class="hint" data-i18n="upload.hint"></span>
+    </div>
+    <div class="uploads" id="uploads"></div>
+  </section>
+
+  <section class="card">
+    <div class="jobs-head">
+      <h2 data-i18n="jobs.title"></h2>
+      <label class="hint" id="showAllBox"><input type="checkbox" id="showAll"> <span data-i18n="jobs.show_all"></span></label>
+    </div>
+    <div id="jobs"><div class="empty" data-i18n="jobs.loading"></div></div>
+  </section>
+</main>
+
+<script src="/static/i18n.js"></script>
+<script>
+const $ = (s) => document.querySelector(s);
+const t = (k, p) => I18N.t(k, p);
+let cfg = null;
+const opened = new Set();          // job ids whose text is expanded
+const resultCache = new Map();     // job id -> result
+
+function fmtDur(sec) {
+  if (sec == null) return "";
+  sec = Math.round(sec);
+  const h = Math.floor(sec / 3600), m = Math.floor(sec % 3600 / 60), s = sec % 60;
+  return (h ? h + ":" + String(m).padStart(2, "0") : m) + ":" + String(s).padStart(2, "0");
+}
+function fmtSize(b) { return b > 1e6 ? (b / 1e6).toFixed(1) + " " + t("unit.mb") : Math.ceil(b / 1e3) + " " + t("unit.kb"); }
+function fmtTime(ts) {
+  return new Date(ts * 1000).toLocaleString(I18N.lang === "ru" ? "ru-RU" : "en-GB",
+    {day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit"});
+}
+function esc(s) { return String(s).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c])); }
+
+class ApiErr extends Error {}
+async function api(url, opts) {
+  const r = await fetch(url, opts);
+  if (r.status === 401) { location.href = "/login"; throw new ApiErr("auth"); }
+  if (!r.ok) throw new ApiErr(I18N.error(await r.json().catch(() => null), r.statusText));
+  return r.json();
+}
+
+function renderStatic() {   // parts built in JS that depend on the interface language
+  $("#limits").textContent = t("upload.limits", {exts: cfg.allowed_extensions.join(", "), mb: cfg.max_upload_mb,
+                                                 min: cfg.max_duration_minutes, days: cfg.retention_days});
+  refresh(true);
+}
+
+async function init() {
+  await I18N.start();
+  I18N.onChange = renderStatic;
+  cfg = await api("/api/config");
+  $("#lang").value = localStorage.getItem("lang") || cfg.default_language;
+  $("#file").accept = cfg.allowed_extensions.map(e => "." + e).join(",");
+  if (cfg.auth_enabled) {
+    $("#userName").textContent = cfg.user;
+    $("#showAllBox").style.display = "none";   // with sign-in everyone sees only their own jobs
+  } else {
+    $("#logout").style.display = "none";
+    $("#showAll").checked = localStorage.getItem("showAll") === "1";
+  }
+  renderStatic();
+  setInterval(refresh, 2000);
+}
+
+$("#lang").onchange = () => localStorage.setItem("lang", $("#lang").value);
+$("#showAll").onchange = () => { localStorage.setItem("showAll", $("#showAll").checked ? "1" : "0"); refresh(); };
+
+const drop = $("#drop");
+drop.onclick = () => $("#file").click();
+$("#file").onchange = (e) => { handleFiles(e.target.files); e.target.value = ""; };
+drop.ondragover = (e) => { e.preventDefault(); drop.classList.add("over"); };
+drop.ondragleave = () => drop.classList.remove("over");
+drop.ondrop = (e) => { e.preventDefault(); drop.classList.remove("over"); handleFiles(e.dataTransfer.files); };
+
+async function handleFiles(files) {
+  for (const f of files) await upload(f);   // one upload at a time keeps the network sane
+}
+
+function upload(file) {
+  return new Promise((resolve) => {
+    const row = document.createElement("div");
+    row.className = "up";
+    row.innerHTML = `<span>${esc(file.name)} · ${fmtSize(file.size)}</span><progress max="100" value="0"></progress>`;
+    $("#uploads").prepend(row);
+    const bar = row.querySelector("progress");
+    const fail = (msg) => { row.classList.add("error"); row.innerHTML = `<span>${esc(file.name)}: ${esc(msg)}</span><span></span>`; resolve(); };
+
+    const ext = file.name.split(".").pop().toLowerCase();
+    if (!cfg.allowed_extensions.includes(ext)) return fail(t("upload.bad_format"));
+    if (file.size > cfg.max_upload_mb * 1024 * 1024) return fail(t("upload.too_large", {mb: cfg.max_upload_mb}));
+
+    const xhr = new XMLHttpRequest();
+    const lang = $("#lang").value;
+    xhr.open("PUT", `/api/jobs?filename=${encodeURIComponent(file.name)}&language=${lang}`);
+    xhr.upload.onprogress = (e) => { if (e.lengthComputable) bar.value = e.loaded / e.total * 100; };
+    xhr.onload = () => {
+      if (xhr.status === 401) { location.href = "/login"; return; }
+      if (xhr.status >= 200 && xhr.status < 300) { row.remove(); refresh(); resolve(); }
+      else { let body = null; try { body = JSON.parse(xhr.responseText); } catch {} fail(I18N.error(body, xhr.statusText)); }
+    };
+    xhr.onerror = () => fail(t("upload.network"));
+    xhr.send(file);
+  });
+}
+
+function statusHtml(j) {
+  switch (j.status) {
+    case "queued": return `<span class="status queued">${j.queue_position ? t("status.queued_pos", {pos: j.queue_position}) : t("status.queued")}</span>`;
+    case "processing": return `<span class="status processing">${t("status.processing", {pct: Math.floor(j.progress || 0)})}</span>`;
+    case "done": return `<span class="status done">${t("status.done")}</span>`;
+    case "error": return `<span class="status error">${t("status.error")}</span>`;
+    default: return `<span class="status">${esc(j.status)}</span>`;
+  }
+}
+
+function langLabel(j) {
+  if (j.language === "auto") return j.detected_language ? `${j.detected_language} (${t("lang.auto_short")})` : t("lang.auto_short");
+  return t("lang." + j.language).toLowerCase();
+}
+
+function jobHtml(j) {
+  const meta = [fmtTime(j.created_at), fmtSize(j.size_bytes), j.audio_duration ? fmtDur(j.audio_duration) : "",
+                t("jobs.language", {lang: langLabel(j)})];
+  if (j.status === "done" && j.processing_seconds) meta.push(t("jobs.processed_in", {time: fmtDur(j.processing_seconds)}));
+  let body = "";
+  if (j.status === "processing") body = `<div class="bar"><div style="width:${j.progress || 0}%"></div></div>`;
+  if (j.status === "error") body = `<div class="job-meta" style="color:var(--err)">${esc(j.error || "")}</div>`;
+  let actions = "";
+  if (j.status === "done") {
+    actions = `<button data-act="toggle" data-id="${j.id}">${t(opened.has(j.id) ? "action.hide" : "action.show")}</button>
+      <button data-act="copy" data-id="${j.id}">${t("action.copy")}</button>
+      <a href="/api/jobs/${j.id}/download.txt">${t("action.txt")}</a>
+      <a href="/api/jobs/${j.id}/download.srt">${t("action.srt")}</a>`;
+  }
+  const delLabel = t(j.status === "processing" ? "action.cancel" : (j.status === "queued" ? "action.dequeue" : "action.delete"));
+  actions += `<button class="danger" data-act="delete" data-id="${j.id}" data-status="${j.status}">${delLabel}</button>`;
+  let text = "";
+  if (opened.has(j.id) && resultCache.has(j.id)) {
+    const r = resultCache.get(j.id);
+    text = `<div class="text">${r.segments.length ? r.segments.map(s => `<span class="ts">${fmtDur(s.start)}</span>${esc(s.text)}`).join("\n") : `<i>${t("jobs.no_speech")}</i>`}</div>`;
+  }
+  const name = j.filename == null ? t("jobs.name_locked") : j.filename;
+  return `<div class="job" id="job-${j.id}">
+    <div class="job-top"><div><div class="job-name">${esc(name)}</div><div class="job-meta">${meta.filter(Boolean).join(" · ")}</div></div>${statusHtml(j)}</div>
+    ${body}<div class="actions">${actions}</div>${text}</div>`;
+}
+
+let refreshing = false;
+let lastRender = "";
+async function refresh(force) {
+  if (refreshing || !cfg) return;
+  refreshing = true;
+  try {
+    const data = await api("/api/jobs" + (!cfg.auth_enabled && $("#showAll").checked ? "?all=true" : ""));
+    // Re-render only when something changed, so clicks are not lost to a DOM rebuild.
+    const key = JSON.stringify(data.jobs) + [...opened].join();
+    if (key === lastRender && force !== true) return;
+    lastRender = key;
+    const box = $("#jobs");
+    const scroll = {};
+    box.querySelectorAll(".text").forEach(el => scroll[el.closest(".job").id] = el.scrollTop);
+    box.innerHTML = data.jobs.length ? data.jobs.map(jobHtml).join("") : `<div class="empty">${t("jobs.empty")}</div>`;
+    box.querySelectorAll(".text").forEach(el => { const id = el.closest(".job").id; if (scroll[id]) el.scrollTop = scroll[id]; });
+  } catch (e) { if (e.message !== "auth") console.error(e); }
+  finally { refreshing = false; }
+}
+
+async function getResult(id) {
+  if (!resultCache.has(id)) resultCache.set(id, (await api(`/api/jobs/${id}`)).result);
+  return resultCache.get(id);
+}
+
+$("#jobs").onclick = async (e) => {
+  const b = e.target.closest("button[data-act]");
+  if (!b) return;
+  try { await onAction(b, b.dataset.id); } catch (err) { if (err.message !== "auth") alert(err.message); }
+};
+
+async function onAction(b, id) {
+  if (b.dataset.act === "toggle") {
+    if (opened.has(id)) opened.delete(id); else { await getResult(id); opened.add(id); }
+    refresh(true);
+  } else if (b.dataset.act === "copy") {
+    const r = await getResult(id);
+    const txt = r.segments.map(s => s.text).join("\n");
+    try { await navigator.clipboard.writeText(txt); }
+    catch {  // clipboard API needs https; fall back for plain http on the LAN
+      const ta = document.createElement("textarea"); ta.value = txt; document.body.appendChild(ta);
+      ta.select(); document.execCommand("copy"); ta.remove();
+    }
+    b.textContent = t("action.copied"); setTimeout(() => refresh(true), 1200);
+  } else if (b.dataset.act === "delete") {
+    if (!confirm(t(b.dataset.status === "processing" ? "confirm.cancel" : "confirm.delete"))) return;
+    await api(`/api/jobs/${id}`, {method: "DELETE"});
+    opened.delete(id); resultCache.delete(id); refresh(true);
+  }
+}
+
+init();
+</script>
+</body>
+</html>

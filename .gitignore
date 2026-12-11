@@ -1,0 +1,12 @@
+.venv/
+data/
+logs/
+models/
+samples/
+__pycache__/
+*.pyc
+config.toml
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+.env

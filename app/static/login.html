@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LocalScribe</title>
+<style>
+  body { font-family: system-ui, "Segoe UI", sans-serif; background: #f4f5f7; color: #1d2330;
+         display: grid; place-items: center; min-height: 100vh; margin: 0; }
+  form { background: #fff; padding: 32px; border-radius: 12px; box-shadow: 0 2px 12px rgba(0,0,0,.08);
+         width: 300px; display: grid; gap: 14px; }
+  h1 { font-size: 20px; margin: 0; }
+  input, button { font: inherit; padding: 10px 12px; border-radius: 8px; border: 1px solid #c9ced8; }
+  button { background: #2f6fed; color: #fff; border: none; cursor: pointer; }
+  .err { color: #c62828; font-size: 14px; display: none; }
+  .langs { position: fixed; top: 14px; right: 20px; font-size: 14px; }
+  .langs a { color: #6b7280; text-decoration: none; margin-left: 8px; }
+  .langs a.active { color: #1d2330; font-weight: 600; }
+</style>
+</head>
+<body data-title-key="login.title">
+<div class="langs"><a href="#" data-ui-lang="en">EN</a><a href="#" data-ui-lang="ru">RU</a></div>
+<form method="post" action="/login">
+  <h1>LocalScribe</h1>
+  <input type="text" name="name" data-i18n-ph="login.name" autocomplete="username" autocapitalize="none"
+         autocorrect="off" spellcheck="false" autofocus required>
+  <input type="password" name="password" data-i18n-ph="login.password" autocomplete="current-password" required>
+  <div class="err" id="err" data-i18n="login.wrong"></div>
+  <button type="submit" data-i18n="login.submit"></button>
+</form>
+<script src="/static/i18n.js"></script>
+<script>
+  if (location.search.includes("error")) document.getElementById("err").style.display = "block";
+  I18N.start();
+</script>
+</body>
+</html>

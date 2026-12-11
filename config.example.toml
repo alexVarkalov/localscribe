@@ -1,0 +1,98 @@
+# LocalScribe configuration. Restart the service after editing.
+# Relative paths are relative to the project folder.
+
+[server]
+host = "0.0.0.0"
+port = 8770
+# With [auth] enabled = false the server listens on this computer only (127.0.0.1), so nobody else on the
+# network can see the recordings. Set this to true to open it to the network without sign-in anyway.
+lan_without_sign_in = false
+
+[auth]
+# Sign-in with a personal name and password; everyone sees only their own jobs.
+# Users are added with  adduser.bat NAME  (asks for the password, stored below as a scrypt hash in
+# [users.NAME] sections). Running it again for the same name changes the password and signs that
+# user out everywhere. deluser.bat NAME removes a user. Changes apply without a restart.
+# enabled = false: no sign-in, every browser sees its own jobs and can show everyone's.
+enabled = true
+
+[storage]
+data_dir = "data"            # uploads, results, jobs database
+retention_days = 7           # jobs, uploads and results older than this are deleted
+max_upload_mb = 500
+max_duration_minutes = 150   # longer files are rejected at upload
+allowed_extensions = ["m4a", "mp3", "wav", "mp4", "webm", "ogg", "opus", "flac", "aac", "mkv", "mov"]
+
+[model]
+name = "large-v3-turbo"      # any faster-whisper model name or a local path to a CTranslate2 model
+device = "cuda"              # "cuda" or "cpu"
+compute_type = "float16"     # cpu: "int8"
+download_dir = "models/hub"  # Hugging Face cache for the model files
+beam_size = 5
+
+[transcription]
+default_language = "ru"      # "ru", "en", "pl" or "auto"
+
+# Silero VAD: cuts silence before recognition, so Whisper has nothing to "hear" in pauses.
+vad_threshold = 0.5             # speech probability threshold
+vad_min_speech_duration_ms = 250
+vad_min_silence_duration_ms = 700
+vad_speech_pad_ms = 400
+
+# Post-filter: a segment is dropped when no_speech_prob > drop_no_speech_prob
+# AND avg_logprob < drop_avg_logprob (Whisper itself thinks it was silence and is unsure of the text).
+drop_no_speech_prob = 0.5
+drop_avg_logprob = -0.8
+# A segment whose own text compresses better than this (zlib) is a repetition loop
+# ("да да да да ...") and is dropped. Only checked for segments longer than 60 bytes.
+drop_compression_ratio = 2.8
+
+# Known Whisper hallucinations. Matching ignores case, punctuation and ё/е.
+# hallucination_contains: the segment is dropped if it CONTAINS any of these.
+hallucination_contains = [
+  "субтитры сделал",
+  "субтитры делал",
+  "субтитры создавал",
+  "субтитры подготовил",
+  "редактор субтитров",
+  "корректор субтитров",
+  "dimatorzok",
+  "продолжение следует",
+  "смотрите продолжение",
+  "спасибо за просмотр",
+  "подписывайтесь на канал",
+  "ставьте лайк",
+  "amara.org",
+  "subtitles by",
+  "thanks for watching",
+  "napisy stworzone przez",
+  "napisy wykonane przez",
+  "napisy przygotował",
+  "dzięki za obejrzenie",
+  "dziękuję za obejrzenie",
+  "zapraszam do subskrypcji",
+  "subskrybujcie kanał",
+  "thank you for watching",
+]
+# hallucination_exact: the segment is dropped only if it is EXACTLY one of these
+# (short phrases that are also normal speech inside a longer sentence).
+hallucination_exact = [
+  "спасибо",
+  "спасибо большое",
+  "до свидания",
+  "до новых встреч",
+  "всем пока",
+  "пока",
+  "you",
+  "thank you",
+  "dziękuję",
+  "dziękuję bardzo",
+  "do zobaczenia",
+  "bye",
+  "музыка",
+  "аплодисменты",
+]
+
+[logging]
+file = "logs/localscribe.log"
+level = "INFO"
