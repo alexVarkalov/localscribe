@@ -41,6 +41,11 @@ class Config:
     drop_compression_ratio: float = 2.8
     hallucination_contains: list[str] = field(default_factory=list)
     hallucination_exact: list[str] = field(default_factory=list)
+    initial_prompt: str = ""
+    hotwords: str = ""
+    paragraph_gap_seconds: float = 1.5
+    max_paragraph_chars: int = 1000
+    split_on_word_gaps: bool = True
     log_file: Path = ROOT / "logs" / "localscribe.log"
     log_level: str = "INFO"
 
@@ -48,7 +53,8 @@ class Config:
 def load() -> Config:
     with open(CONFIG_PATH, "rb") as f:
         raw = tomllib.load(f)
-    s, a, st, m, t, lg = (raw.get(k, {}) for k in ("server", "auth", "storage", "model", "transcription", "logging"))
+    sections = ("server", "auth", "storage", "model", "transcription", "output", "logging")
+    s, a, st, m, t, out, lg = (raw.get(k, {}) for k in sections)
     return Config(
         host=s.get("host", "0.0.0.0"),
         port=int(s.get("port", 8770)),
@@ -76,6 +82,11 @@ def load() -> Config:
         drop_compression_ratio=float(t.get("drop_compression_ratio", 2.8)),
         hallucination_contains=list(t.get("hallucination_contains", [])),
         hallucination_exact=list(t.get("hallucination_exact", [])),
+        initial_prompt=str(t.get("initial_prompt", "")).strip(),
+        hotwords=str(t.get("hotwords", "")).strip(),
+        paragraph_gap_seconds=float(out.get("paragraph_gap_seconds", 1.5)),
+        max_paragraph_chars=int(out.get("max_paragraph_chars", 1000)),
+        split_on_word_gaps=bool(out.get("split_on_word_gaps", True)),
         log_file=_path(lg.get("file", "logs/localscribe.log")),
         log_level=str(lg.get("level", "INFO")).upper(),
     )

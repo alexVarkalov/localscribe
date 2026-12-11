@@ -37,6 +37,7 @@ app/
   static/              index.html, login.html, i18n.js (vanilla JS, no build step)
     locales/           en.json, ru.json: all interface texts and error messages
 scripts/gpu_check.py   quick check that recognition runs on the GPU
+scripts/gaps.py        pauses between segments and the longest segments of a recording (paragraph diagnostics)
 tests/                 pytest suite (no GPU or model needed)
 .github/               CI (lint + tests on Linux and Windows) and Dependabot
 data/                  jobs, uploads, results (created automatically)
@@ -148,6 +149,10 @@ What this does **not** cover — this is how any server-side processing works:
 | | `vad_*` | Silero VAD parameters |
 | | `drop_*` | thresholds for dropping segments |
 | | `hallucination_contains`, `hallucination_exact` | hallucination stop-list |
+| | `hotwords`, `initial_prompt` | glossary of terms for recognition, empty by default (see [Glossary](#glossary-of-terms)) |
+| `[output]` | `paragraph_gap_seconds` | in .txt, a pause at least this long (default 1.5 s) starts a new paragraph |
+| | `max_paragraph_chars` | paragraphs are kept within this length (default 1000), cut at a sentence end or the biggest pause |
+| | `split_on_word_gaps` | record word timestamps and break paragraphs at pauses between words too (default `true`) |
 | `[logging]` | `file`, `level` | log file and level (`INFO`/`DEBUG`) |
 
 After changing settings (other than users), restart the server.
@@ -172,6 +177,57 @@ Every dropped segment is logged with its timecode and the reason:
 `dropped segment [12.0-14.5]: stop-list ('thanks for watching')`. The segment text itself only goes to the log when
 sign-in is off (`[auth] enabled = false`); otherwise users' texts would end up in the log unencrypted.
 Add new hallucinations to the stop-list. If real speech disappears, check the log to see which rule fired.
+
+### Paragraphs in .txt
+
+Whisper cuts speech into segments of anything from two words to half a minute. The .txt (and the "Copy" button)
+joins them into paragraphs:
+
+- **Pauses.** A pause of at least `paragraph_gap_seconds` starts a new paragraph after an empty line; shorter pauses
+  join segments with a space. Segment timestamps alone miss many pauses: VAD cuts the silence out before
+  recognition, and a segment can then span it (say, minutes of the other person talking, inaudible in the
+  recording), or its end is put onto the next speech. So with `split_on_word_gaps = true` recognition also records
+  the time of each word, and pauses between words count too, even inside one segment. When a word right at such
+  a pause lands on the wrong side ("…that is all. Good" / "afternoon. This…"), punctuation puts it back.
+- **Length.** A paragraph is kept within `max_paragraph_chars`: it is cut at the last sentence end (`.` `?` `!` `…`)
+  in its second half or, when Whisper wrote none, at the biggest pause there. Only a single segment that is itself
+  longer than the limit can exceed it.
+- **Capital letters.** Whisper starts every segment with a capital. When the previous segment did not end a
+  sentence, the next one continues it in lower case ("…more and more so maybe…"). Kept as they are: all-caps words
+  (REST, API), words with capitals inside (PostgreSQL, RabbitMQ) and English "I". A name at the very start of a
+  segment that continues a sentence is lowered too: Whisper gives no way to tell it from an ordinary word.
+
+The .txt is built when it is downloaded, so these settings also apply to texts transcribed earlier (after a restart
+of the server); pauses between words exist only in texts transcribed with `split_on_word_gaps = true`.
+The .srt keeps the original segments and timestamps.
+
+Word timestamps did not slow recognition down in tests (it was even faster), but the recognized text can differ
+slightly: faster-whisper then moves on to the next 30 s window from the end of the last word. Set
+`split_on_word_gaps = false` to recognize exactly as before.
+
+To see the timestamps of a recording, run `scripts\gaps.py` (it needs the GPU and loads a second copy of the
+model, about 3 GB of video memory):
+
+```powershell
+.venv\Scripts\python.exe scripts\gaps.py interview.m4a ru --min-gap 1.5
+```
+
+It lists the pauses between neighbouring segments and the 20 longest segments with the longest pause between
+words inside each. `--no-words` shows the timestamps without word timestamps; `--no-text` hides the words of
+the text.
+
+### Glossary of terms
+
+`hotwords` in `[transcription]` lists terms the model should spell right, for example
+`"Kafka, Redis, PostgreSQL, Saga, event-driven"`. They are given to the model with every 30-second window.
+`initial_prompt` is also supported but, because of `condition_on_previous_text=False`, faster-whisper applies it to
+the **first window only** (the first 30 s of speech), so it is no use as a glossary: a term said later in the
+recording comes out exactly as without it. At the start of each job the log shows what is set (lengths only):
+`glossary: hotwords 96 chars, initial_prompt off; word timestamps on`.
+
+With `hotwords` set, Whisper made much longer segments on the test recordings (up to ~55 s, across pauses), which
+means fewer paragraph breaks in the .txt and longer subtitles in the .srt. Compare a real recording with and
+without before keeping it on. Keep the list short: the model may "hear" listed words that were not said.
 
 ## Running
 

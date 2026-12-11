@@ -265,7 +265,7 @@ async function onAction(b, id) {
     refresh(true);
   } else if (b.dataset.act === "copy") {
     const r = await getResult(id);
-    const txt = r.segments.map(s => s.text).join("\n");
+    const txt = r.text ?? r.segments.map(s => s.text).join("\n");  // the same paragraphs as the .txt
     try { await navigator.clipboard.writeText(txt); }
     catch {  // clipboard API needs https; fall back for plain http on the LAN
       const ta = document.createElement("textarea"); ta.value = txt; document.body.appendChild(ta);

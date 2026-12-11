@@ -6,7 +6,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app import __main__ as entry
-from app import auth, storage
+from app import auth, storage, transcribe
 from app.config import settings
 from app.main import app
 
@@ -236,3 +236,24 @@ def test_refuses_to_start_twice(monkeypatch):
             entry.main()
     assert e.value.code == 3
     assert "already in use" in settings.log_file.read_text(encoding="utf-8")
+
+
+def test_page_gets_paragraphs_but_not_word_timestamps(two_users, monkeypatch):
+    words = [[0.0, 0.5, " Hello"], [0.5, 1.0, " there."], [60.0, 60.5, " After"], [60.5, 61.0, " a while."]]
+    segment = {"start": 0.0, "end": 61.0, "text": "Hello there. After a while.", "words": words}
+    result = {
+        "language": "en",
+        "language_probability": 1.0,
+        "duration": 61.0,
+        "duration_after_vad": 2.0,
+        "dropped_segments": 0,
+        "segments": [segment],
+    }
+    monkeypatch.setattr(transcribe, "transcribe", lambda *a, **k: result)
+    c = client("anna", "anna-pass-1")
+    job_id = upload(c).json()["id"]
+    run_queue()
+    got = c.get(f"/api/jobs/{job_id}").json()["result"]
+    assert "words" not in got["segments"][0]
+    assert got["text"] == "Hello there.\n\nAfter a while.\n"
+    assert c.get(f"/api/jobs/{job_id}/download.txt").content.decode("utf-8-sig") == got["text"]

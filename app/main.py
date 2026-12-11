@@ -285,7 +285,12 @@ def api_job(request: Request, job_id: str):
     job = _job_or_404(request, job_id)
     out = _public(request, job, storage.queued_ids())
     if job["status"] == "done":
-        out["result"] = _result(request, job_id)
+        result = _result(request, job_id)
+        if result:
+            # the page shows segments; word timestamps only serve the paragraphs, so they stay on the server
+            segments = [{k: v for k, v in s.items() if k != "words"} for s in result["segments"]]
+            result = {**result, "segments": segments, "text": transcribe.to_txt(result)}
+        out["result"] = result
     return out
 
 

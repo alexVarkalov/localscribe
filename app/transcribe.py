@@ -5,6 +5,7 @@ import re
 import time
 import zlib
 from collections.abc import Callable
+from dataclasses import dataclass
 
 from . import cuda_dlls  # noqa: F401  (registers the CUDA DLLs: must run before faster_whisper is imported)
 
@@ -91,6 +92,14 @@ def transcribe(
     should_cancel: Callable[[], bool] | None = None,
 ) -> dict:
     model = load_model()
+    # glossary, only when set: with both empty, recognition is exactly as before
+    hints = {k: v for k, v in (("hotwords", settings.hotwords), ("initial_prompt", settings.initial_prompt)) if v}
+    log.info(
+        "glossary: hotwords %s, initial_prompt %s; word timestamps %s",
+        f"{len(settings.hotwords)} chars" if settings.hotwords else "off",
+        f"{len(settings.initial_prompt)} chars" if settings.initial_prompt else "off",
+        "on" if settings.split_on_word_gaps else "off",
+    )
     segments_iter, info = model.transcribe(
         path,
         language=language,
@@ -102,6 +111,8 @@ def transcribe(
         no_speech_threshold=0.6,
         log_prob_threshold=-1.0,
         compression_ratio_threshold=2.4,
+        word_timestamps=settings.split_on_word_gaps,
+        **hints,
     )
     kept, dropped = [], 0
     for seg in segments_iter:
@@ -115,7 +126,10 @@ def transcribe(
             else:
                 log.info("dropped segment [%.1f-%.1f] %r: %s", seg.start, seg.end, seg.text.strip(), reason)
         else:
-            kept.append({"start": round(seg.start, 2), "end": round(seg.end, 2), "text": seg.text.strip()})
+            item = {"start": round(seg.start, 2), "end": round(seg.end, 2), "text": seg.text.strip()}
+            if seg.words:  # [start, end, text]: the text keeps Whisper's leading space
+                item["words"] = [[round(float(w.start), 2), round(float(w.end), 2), w.word] for w in seg.words]
+            kept.append(item)
         if on_progress and info.duration:
             on_progress(min(seg.end / info.duration, 0.999))
     return {
@@ -128,8 +142,173 @@ def transcribe(
     }
 
 
+SENTENCE_END = (".", "?", "!", "\u2026")  # the last one is the ellipsis character
+CLOSING = "\"')]\u00bb\u201d"  # quotes and brackets that may follow the end of a sentence
+
+
+def _ends_sentence(text: str) -> bool:
+    return text.rstrip().rstrip(CLOSING).endswith(SENTENCE_END)
+
+
+@dataclass
+class Piece:
+    """A run of speech without a long pause inside: a whole segment, or part of one cut at a pause between words."""
+
+    start: float
+    end: float
+    text: str
+    words: list | None = None  # [start, end, text] when known
+
+
+def _from_words(words: list) -> Piece:
+    return Piece(words[0][0], words[-1][1], "".join(w[2] for w in words).strip(), words)
+
+
+def _pieces(segments: list[dict], gap: float) -> list[Piece]:
+    """Segments as pieces. A segment that has word timestamps is cut where a pause between two words is at least
+    `gap`: Whisper's segment boundaries hide such pauses (a segment can span the cut-out silence, and its end
+    is often moved onto the next speech), the words keep the real ones."""
+    out = []
+    for seg in segments:
+        words = seg.get("words")
+        if not words:
+            if seg["text"].strip():
+                out.append(Piece(seg["start"], seg["end"], seg["text"].strip()))
+            continue
+        run = [words[0]]
+        for w in words[1:]:
+            if w[0] - run[-1][1] >= gap:
+                out.append(_from_words(run))
+                run = []
+            run.append(w)
+        out.append(_from_words(run))
+    return _fix_edge_words([p for p in out if p.text], gap)
+
+
+def _starts_lower(text: str) -> bool:
+    m = FIRST_WORD.match(text)
+    return bool(m) and m.group(2)[0].islower()
+
+
+def _fix_edge_words(pieces: list[Piece], gap: float) -> list[Piece]:
+    """Move up to two words across a pause when punctuation says they are on the wrong side.
+
+    faster-whisper puts a word that straddles two pieces of speech joined by VAD wholly on one side (by its
+    midpoint), so a sentence can end up cut as "... that is all. Good" / "afternoon. This is ...". When the text
+    before the pause does not end a sentence and the text after it starts in lower case, the few words between
+    the nearest sentence end and the pause are moved to the side they belong to. Their own timestamps are the
+    wrong ones, so the pause keeps its place: the moved words take the time of the side they join.
+    """
+    out: list[Piece] = []
+    for piece in pieces:
+        prev = out[-1] if out else None
+        if (
+            prev
+            and prev.words
+            and piece.words
+            and piece.start - prev.end >= gap
+            and not _ends_sentence(prev.text)
+            and _starts_lower(piece.text)
+        ):
+            tail = 0  # words of prev after its last sentence end
+            while tail < len(prev.words) and not _ends_sentence(prev.words[-tail - 1][2]):
+                tail += 1
+            head = 0  # words of piece up to and including its first sentence end
+            while head < len(piece.words) and not _ends_sentence(piece.words[head][2]):
+                head += 1
+            head += 1
+            if tail <= 2:
+                moved, kept = prev.words[len(prev.words) - tail :], prev.words[: len(prev.words) - tail]
+                start = piece.start
+                piece = _from_words(moved + piece.words)
+                piece.start = start
+                if kept:
+                    out[-1] = _from_words(kept)
+                else:
+                    out.pop()
+            elif head <= 2 and head <= len(piece.words):
+                out[-1] = _from_words(prev.words + piece.words[:head])
+                out[-1].end = prev.end
+                if head == len(piece.words):
+                    continue
+                piece = _from_words(piece.words[head:])
+        out.append(piece)
+    return out
+
+
+def _size(pieces: list[Piece]) -> int:
+    return sum(len(p.text) for p in pieces) + max(len(pieces) - 1, 0)
+
+
+def _cut(pieces: list[Piece], next_start: float, max_chars: int) -> int:
+    """How many pieces to put into the paragraph being closed. Only cuts that keep at least half the limit count,
+    so no tiny paragraphs. Among them: the last sentence end; without one, the biggest pause after a piece."""
+    cuts = [k for k in range(1, len(pieces) + 1) if _size(pieces[:k]) >= max_chars / 2] or [len(pieces)]
+    sentence = [k for k in cuts if _ends_sentence(pieces[k - 1].text)]
+    if sentence:
+        return sentence[-1]
+
+    def pause_after(k: int) -> float:
+        return (pieces[k].start if k < len(pieces) else next_start) - pieces[k - 1].end
+
+    return max(cuts, key=lambda k: (pause_after(k), k))
+
+
+def _limit(group: list[Piece], max_chars: int) -> list[list[Piece]]:
+    """Split a paragraph so that no part is longer than max_chars (unless a single piece already is)."""
+    out: list[list[Piece]] = []
+    current: list[Piece] = []
+    for piece in group:
+        while current and _size([*current, piece]) > max_chars:
+            k = _cut(current, piece.start, max_chars)
+            out.append(current[:k])
+            current = current[k:]
+        current.append(piece)
+    if current:
+        out.append(current)
+    return out
+
+
+FIRST_WORD = re.compile(r"(\W*)(\w+)(.*)", re.S)
+
+
+def _continue_sentence(text: str) -> str:
+    """Lower-case the first letter of a piece that continues the previous one's sentence (Whisper capitalizes
+    each segment). Kept: all-caps words (REST, API), words with capitals inside (PostgreSQL), English "I"."""
+    m = FIRST_WORD.match(text)
+    if not m:
+        return text
+    lead, word, rest = m.groups()
+    if not word[0].isupper() or word == "I" or any(c.isupper() for c in word[1:]):
+        return text  # already lower-case, English "I", or an acronym / a name like PostgreSQL
+    return lead + word[0].lower() + word[1:] + rest
+
+
+def _join(pieces: list[Piece]) -> str:
+    text = pieces[0].text
+    for prev, piece in zip(pieces, pieces[1:], strict=False):
+        text += " " + (piece.text if _ends_sentence(prev.text) else _continue_sentence(piece.text))
+    return text
+
+
+def paragraphs(segments: list[dict], gap: float, max_chars: int) -> list[str]:
+    """Join Whisper segments into paragraphs.
+
+    A pause of at least `gap` seconds starts a new paragraph: between segments, and inside a segment when it has
+    word timestamps. A paragraph that would grow past `max_chars` is cut earlier (see _cut).
+    """
+    groups: list[list[Piece]] = []
+    for piece in _pieces(segments, gap):
+        if groups and piece.start - groups[-1][-1].end < gap:
+            groups[-1].append(piece)
+        else:
+            groups.append([piece])
+    return [_join(part) for group in groups for part in _limit(group, max_chars)]
+
+
 def to_txt(result: dict) -> str:
-    return "\n".join(s["text"] for s in result["segments"]) + "\n"
+    paras = paragraphs(result["segments"], settings.paragraph_gap_seconds, settings.max_paragraph_chars)
+    return "\n\n".join(paras) + "\n"
 
 
 def _ts(t: float) -> str:

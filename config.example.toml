@@ -33,6 +33,22 @@ beam_size = 5
 [transcription]
 default_language = "ru"      # "ru", "en", "pl" or "auto"
 
+# Terms the model should spell right: names of technologies, people, companies. Empty = off.
+# hotwords are given to the model with EVERY 30-second window, so they help across the whole recording.
+# Example for technical interviews:
+#   hotwords = "Kafka, Redis, RabbitMQ, NATS, Celery, Django, PostgreSQL, партиционирование, шардирование, latency, Saga, event-driven, микросервисы"
+# Keep the list short and specific (up to ~200 tokens are used): a long list makes the model more likely
+# to "hear" these words where they were not said.
+# Side effect seen on test recordings: with hotwords set, Whisper makes much longer segments (25-55 s
+# instead of 5-25 s), even across pauses. The .txt then gets fewer paragraph breaks and .srt subtitles
+# get longer. Compare a real recording with and without before keeping it on.
+hotwords = ""
+# initial_prompt is Whisper's classic prompt, but here it only affects the FIRST 30 s of speech:
+# with condition_on_previous_text = false (set on purpose, against repetition loops) faster-whisper drops
+# the prompt after the first window. Use hotwords for a glossary; initial_prompt is only worth setting to
+# steer the start (e.g. the spelling of a name said in the first sentence).
+initial_prompt = ""
+
 # Silero VAD: cuts silence before recognition, so Whisper has nothing to "hear" in pauses.
 vad_threshold = 0.5             # speech probability threshold
 vad_min_speech_duration_ms = 250
@@ -92,6 +108,23 @@ hallucination_exact = [
   "музыка",
   "аплодисменты",
 ]
+
+[output]
+# .txt layout. Whisper's segments (2 words to ~30 s of speech each) are joined into paragraphs:
+# a pause shorter than this keeps the next segment in the same paragraph, a longer one starts a new one.
+# Applied when the .txt is downloaded, so it also changes the layout of texts transcribed earlier.
+# .srt is not affected: subtitles keep the original segments and timestamps.
+paragraph_gap_seconds = 1.5
+# A paragraph is kept within this many characters: it is cut at the last sentence end (. ? ! …) in its second
+# half, or, when there is none, at the biggest pause there. Only a single segment longer than this can exceed it.
+max_paragraph_chars = 1000
+# Whisper's segment timestamps hide pauses: a segment can span a long silence (the other person talking,
+# inaudible in the recording), and a segment's end is often moved onto the next speech. With this on,
+# recognition also records the time of every word, and a pause between two words of at least
+# paragraph_gap_seconds starts a new paragraph even inside a segment. Applies to new transcriptions.
+# It did not slow recognition down in tests, but the recognized text can differ slightly (faster-whisper then
+# moves to the next 30 s window from the end of the last word). Set to false to recognize exactly as before.
+split_on_word_gaps = true
 
 [logging]
 file = "logs/localscribe.log"
